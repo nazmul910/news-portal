@@ -1,0 +1,46 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@theme inline {
+  --color-background: #fff;
+  --color-foreground: #171719;
+  --color-primary: #be1331;
+  --color-primary-foreground: white;
+  --color-destructive: #b51229;
+  --color-border: #e4e4e7;
+  --color-input: #dcdce0;
+  --color-ring: #be5367;
+  --color-accent: #f3f3f4;
+  --color-accent-foreground: #18181b;
+  --color-secondary: #f3f3f4;
+  --color-secondary-foreground: #222;
+  --color-muted: #f5f5f6;
+  --color-muted-foreground: #686870;
+  --color-card: white;
+  --color-card-foreground: #171719;
+  --color-popover: white;
+  --color-popover-foreground: #171719;
+  --color-news-red: #c8102e;
+  --color-news-line: #dededc;
+  --color-news-soft: #f6f6f4;
+  --color-news-muted: #656565;
+  --color-news-ink: #181819;
+  --font-news-serif: "Bangla Numerals", "Noto Serif Bengali", Georgia, serif;
+  --font-news-sans:
+    "Bangla Numerals", "Hind Siliguri", Inter, Arial, sans-serif;
+  --font-newsroom: Inter, "Bangla Numerals", "Hind Siliguri", Arial, sans-serif;
+  --font-masthead: Georgia, "Times New Roman", serif;
+}
+@custom-variant tablet (@media (max-width: 1060px));
+@custom-variant compact (@media (max-width: 760px));
+@custom-variant slider-mobile (@media (max-width: 720px));
+@custom-variant phone (@media (max-width: 480px));
+@custom-variant sidebar-collapsed (&:where([data-sidebar-collapsed="true"] *));
+@font-face {
+  font-family: "Bangla Numerals";
+  src: url("@fontsource-variable/noto-sans-bengali/files/noto-sans-bengali-bengali-wght-normal.woff2")
+    format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+09E6-09EF;
+}
