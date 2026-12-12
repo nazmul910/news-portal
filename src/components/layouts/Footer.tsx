@@ -73,7 +73,7 @@ export default async function Footer() {
         </div>
         <div className="flex items-center justify-between gap-[14px] text-[13px] text-[#aaa] compact:gap-1.5 compact:text-[11px]">
           <span className="mr-auto">
-            © {new Date().getFullYear()} Nazmul DEMO NEWS
+            © {new Date().getFullYear()} DEMO NEWS
           </span>
           <Link href="/dashboard">নিউজরুম</Link>
           <a href="#top">উপরে ফিরুন ↑</a>
