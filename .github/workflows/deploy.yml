@@ -1,0 +1,389 @@
+
+name: News Portal CI/CD
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: news-portal-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+
+  # =====================================
+  # Continuous Integration
+  # =====================================
+
+  ci:
+    name: Continuous Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Check Node.js and npm
+        run: |
+          node -v
+          npm -v
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Validate PM2 ecosystem
+        run: node --check ecosystem.config.cjs
+
+
+  # =====================================
+  # Continuous Deployment
+  # =====================================
+
+  deploy:
+    name: Deploy to Production VPS
+
+    needs: ci
+
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 40
+
+    steps:
+
+      # Configure secure SSH connection
+
+      - name: Configure SSH
+
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+
+        run: |
+          mkdir -p ~/.ssh
+
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+          chmod 600 ~/.ssh/deploy_key
+
+          chmod 600 ~/.ssh/known_hosts
+
+
+      # Connect and deploy
+
+      - name: Deploy News Portal
+
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+
+        run: |
+          ssh \
+            -i ~/.ssh/deploy_key \
+            -p "$VPS_PORT" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=5 \
+            "$VPS_USER@$VPS_HOST" \
+            "bash -s -- $GITHUB_SHA" <<'REMOTE_SCRIPT'
+
+          set -Eeuo pipefail
+
+          umask 077
+
+          APP_DIR="/home/nazmul/var/www/news/news-portal"
+          APP_NAME="news-portal"
+          APP_PORT="3001"
+          BACKUP_DIR="$HOME/backups/news-portal"
+
+          echo "======================================"
+          echo " News Portal Deployment Started"
+          echo "======================================"
+
+
+          # 01. Prevent concurrent deployments
+
+          exec 9>"$HOME/.news-portal-deploy.lock"
+
+          flock -n 9 || {
+            echo "Another deployment is running."
+            exit 1
+          }
+
+
+          # 02. Navigate to application
+
+          cd "$APP_DIR"
+
+
+          # 03. Check Git repository
+
+          if [ "$(git branch --show-current)" != "main" ]; then
+            echo "ERROR: VPS is not on main branch."
+            exit 1
+          fi
+
+          if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            echo "ERROR: Uncommitted tracked changes found."
+            exit 1
+          fi
+
+
+          # 04. Check production environment
+
+          if [ ! -f ".env" ]; then
+            echo "ERROR: Production .env not found."
+            exit 1
+          fi
+
+          if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+            echo "ERROR: .env is tracked by Git."
+            exit 1
+          fi
+
+          chmod 600 .env
+
+
+          # 05. Fetch latest source code
+
+          echo "Fetching latest source code..."
+
+          export GIT_TERMINAL_PROMPT=0
+
+          git fetch origin main
+
+          if [ "$(git rev-parse origin/main)" != "$1" ]; then
+            echo "ERROR: Workflow commit is outdated."
+            exit 1
+          fi
+
+          git merge --ff-only "$1"
+
+          if [ "$(git rev-parse HEAD)" != "$1" ]; then
+            echo "ERROR: VPS commit does not match workflow."
+            exit 1
+          fi
+
+
+          # 06. Load NVM
+
+          echo "Loading NVM..."
+
+          export NVM_DIR="$HOME/.nvm"
+
+          if [ ! -s "$NVM_DIR/nvm.sh" ]; then
+            echo "ERROR: NVM not found."
+            exit 1
+          fi
+
+          set +u
+
+          source "$NVM_DIR/nvm.sh"
+
+          nvm install
+          nvm use
+
+          set -u
+
+          node -v
+          npm -v
+
+
+          # 07. Check PM2 and environment
+
+          if ! command -v pm2 >/dev/null 2>&1; then
+            echo "ERROR: PM2 is not available."
+            exit 1
+          fi
+
+          unset DATABASE_URL DIRECT_URL
+
+
+          # 08. Install dependencies
+
+          echo "Installing dependencies..."
+
+          npm ci --include=dev
+
+
+          # 09. Generate Prisma Client
+
+          echo "Generating Prisma Client..."
+
+          npx prisma generate
+
+
+          # 10. Backup PostgreSQL database
+
+          echo "Creating database backup..."
+
+          mkdir -p "$BACKUP_DIR"
+
+          BACKUP_FILE="$BACKUP_DIR/news_portal_$(date +%Y%m%d_%H%M%S).dump"
+
+          node --env-file=.env - "$BACKUP_FILE" <<'NODE_SCRIPT'
+          const { spawnSync } = require("node:child_process");
+
+          const url = new URL(process.env.DATABASE_URL);
+
+          const result = spawnSync("pg_dump", [
+            "--host", url.hostname,
+            "--port", url.port || "5432",
+            "--username", decodeURIComponent(url.username),
+            "--dbname", decodeURIComponent(url.pathname.slice(1)),
+            "--format=custom",
+            "--no-password",
+            "--file", process.argv[2]
+          ], {
+            env: {
+              ...process.env,
+              PGPASSWORD: decodeURIComponent(url.password)
+            },
+            stdio: "inherit"
+          });
+
+          if (result.error || result.status !== 0) {
+            console.error("Database backup failed.");
+            process.exit(1);
+          }
+          NODE_SCRIPT
+
+          test -s "$BACKUP_FILE"
+
+          pg_restore --list "$BACKUP_FILE" >/dev/null
+
+          echo "Database backup completed."
+
+
+          # 11. Apply database migrations
+
+          echo "Running Prisma migrations..."
+
+          npm run db:migrate
+
+
+          # 12. Build Next.js
+
+          echo "Building production application..."
+
+          npm run build
+
+          test -f .next/BUILD_ID
+
+
+          # 13. Validate ecosystem
+
+          node --check ecosystem.config.cjs
+
+
+          # 14. Start or restart PM2
+
+          echo "Restarting News Portal..."
+
+          pm2 startOrRestart ecosystem.config.cjs \
+            --only "$APP_NAME" \
+            --env production \
+            --update-env
+
+
+          # 15. Application health check
+
+          echo "Checking application health..."
+
+          HEALTHY=0
+
+          for attempt in $(seq 1 20); do
+
+            HTTP_CODE=$(curl \
+              --silent \
+              --max-time 5 \
+              --output /dev/null \
+              --write-out '%{http_code}' \
+              "http://127.0.0.1:$APP_PORT/" || true)
+
+            if [ "$HTTP_CODE" = "200" ]; then
+
+              HEALTHY=1
+
+              break
+
+            fi
+
+            echo "Health check attempt $attempt failed."
+
+            sleep 3
+
+          done
+
+          if [ "$HEALTHY" -ne 1 ]; then
+
+            echo "ERROR: Application health check failed."
+
+            pm2 logs "$APP_NAME" --lines 30 --nostream
+
+            exit 1
+
+          fi
+
+
+          # 16. Save PM2 processes
+
+          pm2 save
+
+
+          # 17. Remove backups older than 14 days
+
+          find "$BACKUP_DIR" \
+            -maxdepth 1 \
+            -type f \
+            -name 'news_portal_*.dump' \
+            -mtime +14 \
+            -delete
+
+
+          echo "======================================"
+          echo " Deployment completed successfully!"
+          echo " https://newsportal.nazmulprofile.com"
+          echo "======================================"
+
+          REMOTE_SCRIPT
+
+
+      - name: Deployment successful
+
+        run: echo "News Portal deployed successfully."
