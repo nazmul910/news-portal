@@ -1,0 +1,324 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Status {
+  DRAFT
+  IN_REVIEW
+  CHANGES_REQUESTED
+  APPROVED
+  SCHEDULED
+  PUBLISHED
+  ARCHIVED
+  TRASHED
+}
+
+model Role {
+  id          String   @id
+  name        String   @unique
+  permissions String[]
+  users       User[]
+}
+
+model User {
+  contributions     Article[]  @relation("Coauthors")
+  designation       String     @default("")
+  bio               String     @default("")
+  portrait          String     @default("")
+  followsCategories String[]   @default([])
+  followsTags       String[]   @default([])
+  notifications     Boolean    @default(true)
+  id                String     @id @default(cuid())
+  email             String     @unique
+  name              String
+  password          String
+  roleId            String
+  role              Role       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  active            Boolean    @default(true)
+  sessions          Session[]
+  articles          Article[]
+  marks             Bookmark[]
+  history           History[]
+  createdAt         DateTime   @default(now())
+}
+
+model Session {
+  token   String   @id
+  userId  String
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expires DateTime
+
+  @@index([expires])
+}
+
+model LoginAttempt {
+  key   String   @id
+  count Int      @default(1)
+  since DateTime @default(now())
+}
+
+model Category {
+  englishName    String     @default("")
+  icon           String     @default("")
+  featured       Boolean    @default(false)
+  id             String     @id @default(cuid())
+  name           String
+  slug           String     @unique
+  parentId       String?
+  parent         Category?  @relation("Tree", fields: [parentId], references: [id], onDelete: Restrict)
+  children       Category[] @relation("Tree")
+  description    String     @default("")
+  image          String     @default("")
+  seoTitle       String     @default("")
+  seoDescription String     @default("")
+  position       Int        @default(0)
+  active         Boolean    @default(true)
+  navbar         Boolean    @default(true)
+  homepage       Boolean    @default(true)
+  footer         Boolean    @default(true)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  articles       Article[]  @relation("Primary")
+  extraArticles  Article[]  @relation("Extra")
+
+  @@index([parentId, position])
+}
+
+model Tag {
+  id             String    @id @default(cuid())
+  name           String    @unique
+  slug           String    @unique
+  description    String    @default("")
+  seoTitle       String    @default("")
+  seoDescription String    @default("")
+  active         Boolean   @default(true)
+  trending       Boolean   @default(false)
+  position       Int       @default(0)
+  articles       Article[]
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}
+
+model Article {
+  contentJson    Json?
+  referenceUrl   String       @default("")
+  canonical      String       @default("")
+  coauthors      User[]       @relation("Coauthors")
+  subtitle       String       @default("")
+  source         String       @default("")
+  credit         String       @default("")
+  imageAlt       String       @default("")
+  selected       Boolean      @default(false)
+  homepage       Boolean      @default(true)
+  comments       Boolean      @default(true)
+  ads            Boolean      @default(true)
+  noindex        Boolean      @default(false)
+  breakingStart  DateTime?
+  breakingEnd    DateTime?
+  liveUpdates    LiveUpdate[]
+  id             String       @id @default(cuid())
+  slug           String       @unique
+  title          String
+  summary        String
+  body           String       @db.Text
+  image          String       @default("")
+  caption        String       @default("")
+  video          String       @default("")
+  gallery        String[]     @default([])
+  type           String       @default("সংবাদ")
+  region         String       @default("")
+  categoryId     String
+  category       Category     @relation("Primary", fields: [categoryId], references: [id], onDelete: Restrict)
+  categories     Category[]   @relation("Extra")
+  tags           Tag[]
+  authorId       String
+  author         User         @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  status         Status       @default(DRAFT)
+  featured       Boolean      @default(false)
+  breaking       Boolean      @default(false)
+  seoTitle       String       @default("")
+  seoDescription String       @default("")
+  publishedAt    DateTime?
+  views          Int          @default(0)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  revisions      Revision[]
+  marks          Bookmark[]
+  history        History[]
+  viewsDaily     DailyView[]
+
+  @@index([status, publishedAt])
+  @@index([categoryId, status])
+  @@index([authorId])
+  @@index([featured, status])
+  @@index([region])
+}
+
+model Revision {
+  id        String   @id @default(cuid())
+  articleId String
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  title     String
+  summary   String
+  body      String   @db.Text
+  editor    String
+  status    Status
+  note      String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([articleId, createdAt])
+}
+
+model Bookmark {
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  articleId String
+  article   Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, articleId])
+}
+
+model History {
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  articleId String
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  updatedAt DateTime @updatedAt
+
+  @@id([userId, articleId])
+}
+
+model DailyView {
+  day       DateTime @db.Date
+  articleId String
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  count     Int      @default(0)
+
+  @@id([day, articleId])
+}
+
+model Media {
+  alt       String   @default("")
+  copyright String   @default("")
+  id        String   @id @default(cuid())
+  publicId  String   @unique
+  url       String
+  type      String
+  title     String
+  caption   String   @default("")
+  createdAt DateTime @default(now())
+}
+
+model Block {
+  selection     String[]  @default([])
+  tagSlugs      String[]  @default([])
+  categorySlugs String[]  @default([])
+  device        String    @default("all")
+  advertiser    String    @default("")
+  campaign      String    @default("")
+  newTab        Boolean   @default(false)
+  showSummary   Boolean   @default(false)
+  showMeta      Boolean   @default(true)
+  id            String    @id @default(cuid())
+  kind          String
+  slug          String
+  title         String
+  body          String    @default("")
+  link          String    @default("")
+  image         String    @default("")
+  target        String    @default("")
+  parentId      String?
+  parent        Block?    @relation("Blocks", fields: [parentId], references: [id], onDelete: Restrict)
+  children      Block[]   @relation("Blocks")
+  layout        String    @default("grid")
+  limit         Int       @default(4)
+  position      Int       @default(0)
+  active        Boolean   @default(true)
+  starts        DateTime?
+  ends          DateTime?
+  clicks        Int       @default(0)
+  impressions   Int       @default(0)
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([kind, slug])
+  @@index([kind, active, position])
+}
+
+model Subscriber {
+  email     String   @id
+  token     String   @unique @default(cuid())
+  createdAt DateTime @default(now())
+}
+
+model CommentCode {
+  email     String   @id
+  challenge String   @unique
+  codeHash  String
+  attempts  Int      @default(0)
+  expires   DateTime
+
+  @@index([expires])
+}
+
+model Commenter {
+  email      String           @id
+  verifiedAt DateTime         @default(now())
+  sessions   CommentSession[]
+  comments   Message[]
+}
+
+model CommentSession {
+  token   String    @id
+  email   String
+  reader  Commenter @relation(fields: [email], references: [email], onDelete: Cascade)
+  expires DateTime
+
+  @@index([expires])
+}
+
+model Message {
+  verifiedEmail String?
+  commenter     Commenter? @relation(fields: [verifiedEmail], references: [email], onDelete: Restrict)
+  id            String     @id @default(cuid())
+  kind          String
+  name          String
+  email         String
+  body          String     @db.Text
+  articleId     String?
+  approved      Boolean    @default(false)
+  createdAt     DateTime   @default(now())
+
+  @@index([kind, articleId, approved])
+  @@index([verifiedEmail])
+}
+
+model Audit {
+  id        String   @id @default(cuid())
+  actor     String
+  action    String
+  subject   String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model SlugRedirect {
+  slug      String @id
+  articleId String
+}
+
+model LiveUpdate {
+  id        String   @id @default(cuid())
+  articleId String
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([articleId, createdAt])
+}
